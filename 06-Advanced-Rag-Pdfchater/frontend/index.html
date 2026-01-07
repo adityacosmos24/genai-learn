@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>PDF Chatter</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      max-width: 900px;
+      margin: 40px auto;
+    }
+    h1 { margin-bottom: 10px; }
+    section { margin-bottom: 30px; }
+    button { padding: 8px 14px; cursor: pointer; }
+    textarea {
+      width: 100%;
+      height: 80px;
+      padding: 8px;
+    }
+    .box {
+      padding: 12px;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+      margin-top: 10px;
+    }
+    .loading {
+      color: orange;
+      font-weight: bold;
+    }
+    .ref {
+      background: #f6f6f6;
+      padding: 8px;
+      margin-top: 6px;
+      border-left: 4px solid #0070f3;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>📄 PDF Chatter</h1>
+
+  <!-- Upload -->
+  <section>
+    <h2>1. Upload PDF</h2>
+    <input type="file" id="pdfFile" accept="application/pdf" />
+    <button onclick="uploadPDF()">Upload</button>
+    <div id="uploadStatus" class="box"></div>
+  </section>
+
+  <!-- Chat -->
+  <section>
+    <h2>2. Ask Question</h2>
+    <textarea id="query" placeholder="Ask something from the PDF..."></textarea>
+    <button onclick="askQuestion()">Ask</button>
+    <div id="chatStatus" class="box"></div>
+  </section>
+
+  <!-- Result -->
+  <section>
+    <h2>3. Answer</h2>
+    <div id="result" class="box"></div>
+  </section>
+
+<script>
+  const BACKEND = "http://localhost:8000"
+
+  let documentId = null
+  let jobId = null
+
+  async function uploadPDF() {
+    const fileInput = document.getElementById("pdfFile")
+    const status = document.getElementById("uploadStatus")
+
+    if (!fileInput.files.length) {
+      alert("Please select a PDF")
+      return
+    }
+
+    const formData = new FormData()
+    formData.append("file", fileInput.files[0])
+
+    status.innerHTML = "Uploading..."
+
+    const res = await fetch(`${BACKEND}/upload-pdf`, {
+      method: "POST",
+      body: formData
+    })
+
+    const data = await res.json()
+    documentId = data.document_id
+
+    status.innerHTML = `
+      <b>Uploaded:</b> ${data.filename}<br/>
+      <b>Document ID:</b> ${documentId}
+    `
+  }
+
+  async function askQuestion() {
+    if (!documentId) {
+      alert("Upload a PDF first")
+      return
+    }
+
+    const query = document.getElementById("query").value
+    const status = document.getElementById("chatStatus")
+    const resultBox = document.getElementById("result")
+
+    if (!query.trim()) {
+      alert("Enter a question")
+      return
+    }
+
+    status.innerHTML = "Queued..."
+    resultBox.innerHTML = ""
+
+    const params = new URLSearchParams({
+      query,
+      document_id: documentId
+    })
+
+    const res = await fetch(`${BACKEND}/chat?${params}`, {
+      method: "POST"
+    })
+
+    const data = await res.json()
+    jobId = data.job_id
+
+    status.innerHTML = `Job ID: ${jobId} (processing...)`
+
+    pollResult()
+  }
+
+  async function pollResult() {
+    const status = document.getElementById("chatStatus")
+    const resultBox = document.getElementById("result")
+
+    const interval = setInterval(async () => {
+      const res = await fetch(`${BACKEND}/result/${jobId}`)
+      const data = await res.json()
+
+      if (data.status === "completed") {
+        clearInterval(interval)
+        status.innerHTML = "Completed ✅"
+        renderResult(data.result)
+      } else {
+        status.innerHTML = `<span class="loading">Processing...</span>`
+      }
+    }, 1500)
+  }
+
+  function renderResult(result) {
+    if (!result) {
+      document.getElementById("result").innerHTML = "No result"
+      return
+    }
+
+    let html = `<h3>Answer</h3><p>${result.answer}</p>`
+
+    if (result.key_points?.length) {
+      html += "<h3>Key Points</h3><ul>"
+      result.key_points.forEach(p => {
+        html += `<li>${p}</li>`
+      })
+      html += "</ul>"
+    }
+
+    if (result.references?.length) {
+      html += "<h3>References</h3>"
+      result.references.forEach(ref => {
+        html += `
+          <div class="ref">
+            <b>Page ${ref.page_number}</b><br/>
+            ${ref.quote}
+          </div>
+        `
+      })
+    }
+
+    document.getElementById("result").innerHTML = html
+  }
+</script>
+
+</body>
+</html>
